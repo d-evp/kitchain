@@ -1,0 +1,25 @@
+package:
+  name: kitaev_solver
+  version: "0.1"
+  released: "2024-01-01"
+  doi: "nan"
+
+about:
+  title: (short)_package_name - title e.g. expanding the abbreviation
+  home: https://gitlab.com/quantum-computing-software/package_name/
+  license: Apache-2.0
+  license_family: Apache
+  license_file: LICENSE
+  summary: This is a software package to...
+  keywords:
+  - first
+  - second
+  doc_url: https://quantum-computing-software.gitlab.io/package_name/
+  dev_url: https://gitlab.com/quantum-computing-software/package_name/
+
+author:
+  name: DLR-SC
+  alias: https://gitlab.com/quantum-computing-software/package_name/-/blob/development/CONTRIBUTORS
+  website: https://www.dlr.de/en/sc/research-transfer/research-topics/high-performance-computing-and-quantum-computing
+  affiliation: German Aerospace Center (DLR) - Institute of Software Technology (SC)
+  email: qc-software@dlr.de
