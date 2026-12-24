@@ -1,3 +1,4 @@
+# Modified by Dev during the 2025 RISE internship to support temperature-dependent calculations.
 # import dependencies
 import numpy as np
 import jax as jax
@@ -12,18 +13,20 @@ jax.config.update("jax_enable_x64", True)
 
 def as_real(x):
     if not jnp.issubdtype(x.dtype, jnp.complexfloating):
-        return x
+        return x    # if x is real, then return x
 
     xr = jnp.zeros(x.shape + (2,), dtype=x.real.dtype)
     xr = xr.at[..., 0].set(x.real)
     xr = xr.at[..., 1].set(x.imag)
-    return xr.flatten()
+    return xr.flatten()     
+    # if x is complex, then reformat as (re1,im1,re2,im2,...)
 
 
 def as_complex(x):
     # assert x.shape[-1] == 2
     x_resh = x.reshape(int((x.shape[0]) / 2), 2)
-    return jax.lax.complex(x_resh[..., 0], x_resh[..., 1])
+    return jax.lax.complex(x_resh[..., 0], x_resh[..., 1])      
+    # the inverse of as_real ?
 
 
 class EnergyFunctional:
@@ -34,6 +37,7 @@ class EnergyFunctional:
         tau,
         U0,
         mu=0.0,
+        T = 0,
         dtype=np.complex128,
         invariant=False,
         periodic=False,
@@ -42,7 +46,7 @@ class EnergyFunctional:
         Class that contains optimization routines for the spinless self-consistent long-range Kitaev chain.
 
         Args:
-            n: # of lattice sites
+            n: number of lattice sites
             nu: power law of the long-range interaction (>60 equals nearest neighbor interaction)
             tau: tunneling rate (1 is standard as the primary unit)
             U0: interaction strength (U0<tau for weak interaction)
@@ -61,12 +65,13 @@ class EnergyFunctional:
         self.invariant = invariant
         self.periodic = periodic
         self.x_array = jnp.arange(n)
+        self.T = T
 
         assert n > 0, "n must be a positive integer"
         assert isinstance(tau, (int, float)), "tau must be real"
         assert isinstance(U0, (int, float)), "U0 must be real"
 
-        M = np.zeros((2 * n, 2 * n), dtype=dtype)
+        M = np.zeros((2 * n, 2 * n), dtype=dtype)       # d-type specifies the numerical precision
         M[:n, :n] = np.eye(n)
         self.M = M
 
@@ -89,7 +94,7 @@ class EnergyFunctional:
             assert mu.shape == (self.n,), (
                 "mu must be of shape (n,) where each index represents one lattice site"
             )
-            mu_spin = np.diag(mu)
+            mu_spin = np.diag(mu)       # turns mu array into diagonal matrix for ease
             H_tau[:n, :n] -= mu_spin
             H_tau[n:, n:] += mu_spin
         else:
@@ -97,9 +102,9 @@ class EnergyFunctional:
         self.H_tau = jnp.array(H_tau)
 
         def get_interaction(U0, n, nu):
-            interaction = np.zeros((n), dtype=dtype)
+            interaction = np.zeros((n), dtype=dtype)        # array of numbers 1 to n-1
             lr_array = np.arange(1, n)
-            interaction[lr_array] = -U0 / np.power(lr_array.astype(dtype), nu)
+            interaction[lr_array] = -U0 / np.power(lr_array.astype(dtype), nu)      # populates the interaction array with interaction strength
             if self.invariant:
                 return interaction
             if periodic:
@@ -112,8 +117,8 @@ class EnergyFunctional:
                 ]
             return interaction[jnp.abs(self.x_array[:, None] - self.x_array[None, :])]
 
-        self.interaction = jnp.array(get_interaction(U0, n, nu))
-        self.inv_inter = np.where(self.interaction == 0, 0, 1 / self.interaction)
+        self.interaction = jnp.array(get_interaction(U0, n, nu))        # defining the interaction
+        self.inv_inter = np.where(self.interaction == 0, 0, 1 / self.interaction)       # assume this will be useful somewhere
         self.shape = self.interaction.shape
 
     @partial(jit, static_argnums=0)
@@ -121,10 +126,11 @@ class EnergyFunctional:
         """Returns the energy functional (sum over all negative energies + constant contributions)
 
         Args:
-            alpha_real: correlation function (delta*self.inv_inter) may be complex aswell
+            alpha_real: correlation function (delta*self.inv_inter) may be complex as well
         """
+                            # ^^^ energy at T = 0, since all E<0 states are fileld.
         # jnp.linalg.norm(delta_comp.transpose(2, 0, 3, 1).reshape(( self.n,  self.n)),ord='nuc')
-        if self.invariant:
+        if self.invariant:          # if invariant == true, then run
             alpha_comp = as_complex(alpha_real)
             w = jnp.linalg.eigvalsh(self.H_whole(self.diaper(alpha_comp*self.interaction)))
             diagg=(jnp.conj(alpha_comp) * self.interaction * alpha_comp)
@@ -144,17 +150,27 @@ class EnergyFunctional:
             alpha_comp = as_complex(alpha_real).reshape((self.n,) * 2)
 
             w = jnp.linalg.eigvalsh(self.H_whole(alpha_comp * self.interaction))
-            return (
-                0.5
-                * (
-                    # jnp.sum(jnp.where(w < 0, w, 0))
-                    jnp.sum(w[: self.n])
-                    # - (jnp.conj(delta_comp) * self.inv_inter * delta_comp).sum().real
-                    - (jnp.conj(alpha_comp) * self.interaction * alpha_comp).sum().real
-                )
-                # + ((jnp.abs(delta_comp + delta_comp.transpose(1, 0, 3, 2))) ** 2).sum()
-            )
+            # return (
+            #     0.5
+            #     * (
+            #         jnp.sum(w[: self.n])
+            #         - (jnp.conj(alpha_comp) * self.interaction * alpha_comp).sum().real
+            #     )
+            # )
 
+            
+
+            # delta term
+            delta_term = 0.5 * ( -(jnp.conj(alpha_comp) * self.interaction * alpha_comp).sum().real )
+            
+            z = (-w[:self.n]) / self.T      # z = E/T ≥ 0
+            thermal_term = - 0.5 * ( jnp.sum(w[: self.n]) ) - self.T * jnp.sum(jnp.logaddexp(0,z))
+            
+            return (delta_term + thermal_term)
+                
+
+
+# kb = 1, work with beta, find free energy
     @partial(jit, static_argnums=0)
     def grad(self, x):
         """
@@ -476,7 +492,7 @@ class EnergyFunctional:
         lsmaxiter=3,
         maxmem=7,
         maxiter=1000,
-        return_alpha="False",
+        return_alpha=False,
     ):
         """
         Energy functional optimizer, recommended
@@ -771,7 +787,7 @@ class EnergyFunctional:
             -self.x_array,
         ]
     
-    def get_winding_number(self, delta):
+    def get_winding_number(self, delta):        #look up berry phase
         """
         Computes the winding number in real space.
 
